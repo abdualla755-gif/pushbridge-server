@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مركز التحكم — PushBridge</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background:#0d1117; color:#e6edf3; font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
+         max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color:#8b949e; font-size: 14px; margin-bottom: 20px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#f85149; margin-inline-end:6px; }
+  .dot.on { background:#3fb950; }
+  .card { background:#161b22; border:1px solid #30363d; border-radius:14px; padding:16px; margin-bottom:14px; }
+  textarea { width:100%; min-height:96px; resize:vertical; background:#0d1117; color:#e6edf3;
+             border:1px solid #30363d; border-radius:10px; padding:12px; font-size:16px; font-family:inherit; }
+  textarea:focus { outline:none; border-color:#1f6feb; }
+  button { background:#1f6feb; color:#fff; border:0; border-radius:10px; padding:12px 28px;
+           font-size:16px; cursor:pointer; margin-top:12px; font-family:inherit; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .msg { white-space:pre-wrap; word-break:break-word; font-size:16px; line-height:1.6; }
+  .meta { color:#8b949e; font-size:12px; margin-top:8px; }
+  .reply { background:#0d1117; border-inline-start:3px solid #3fb950; border-radius:8px;
+           padding:10px 12px; margin-top:10px; white-space:pre-wrap; word-break:break-word; }
+  .reply .meta { margin-top:4px; }
+  h2 { font-size:16px; color:#8b949e; margin:26px 0 12px; }
+  .empty { color:#8b949e; text-align:center; padding:24px; }
+</style>
+</head>
+<body>
+  <h1>📩 مركز التحكم</h1>
+  <div class="sub"><span class="dot" id="dot"></span><span id="status">جارٍ الاتصال…</span></div>
+
+  <div class="card">
+    <textarea id="text" placeholder="اكتب رسالتك هنا… ستصل إلى هاتفك كإشعار فوري"></textarea>
+    <button id="send">إرسال إلى الهاتف</button>
+  </div>
+
+  <h2>سجل الرسائل</h2>
+  <div id="history"><div class="empty">لا رسائل بعد</div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let key = localStorage.getItem('pb_key') || '';
+const headers = () => ({ 'Content-Type': 'application/json', ...(key ? { 'x-access-key': key } : {}) });
+const fmt = (t) => new Date(t).toLocaleString('ar', { dateStyle:'medium', timeStyle:'short' });
+const esc = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pushLabel = { sent:'✓ وصلت كإشعار', failed:'✗ فشل الإشعار', no_device:'⚠ لا هاتف مسجّل بعد',
+                    not_configured:'⚠ Firebase غير مُعدّ على الخادم', pending:'…' };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: headers() });
+  if (res.status === 401) {
+    key = prompt('أدخل مفتاح الوصول:') || '';
+    localStorage.setItem('pb_key', key);
+    return api(path, opts);
+  }
+  return res.json();
+}
+
+async function refresh() {
+  try {
+    const data = await api('/api/messages');
+    $('dot').className = 'dot' + (data.devices ? ' on' : '');
+    $('status').textContent = data.devices
+      ? `الهاتف متصل (${data.devices}) — الإشعارات ${data.firebase ? 'مفعّلة' : 'غير مفعّلة: Firebase غير مُعدّ'}`
+      : 'لا هاتف مسجّل بعد — افتح التطبيق وسجّل عنوان الخادم';
+    $('history').innerHTML = data.messages.length ? data.messages.map(m => `
+      <div class="card">
+        <div class="msg">${esc(m.text)}</div>
+        <div class="meta">${fmt(m.time)} · ${pushLabel[m.push] || m.push}</div>
+        ${m.replies.map(r => `<div class="reply">${esc(r.text)}<div class="meta">رد الهاتف · ${fmt(r.time)}</div></div>`).join('')}
+      </div>`).join('')
+      : '<div class="empty">لا رسائل بعد</div>';
+  } catch { $('status').textContent = 'تعذّر الاتصال بالخادم'; $('dot').className = 'dot'; }
+}
+
+$('send').onclick = async () => {
+  const text = $('text').value.trim();
+  if (!text) return;
+  $('send').disabled = true;
+  try {
+    await api('/api/messages', { method: 'POST', body: JSON.stringify({ text }) });
+    $('text').value = '';
+    await refresh();
+  } finally { $('send').disabled = false; }
+};
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('send').click(); });
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
