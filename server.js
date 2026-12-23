@@ -62,8 +62,12 @@ async function sendPush(token, msg) {
       body: JSON.stringify({
         message: {
           token,
+          // notification payload: Android/MIUI displays it immediately even
+          // when the app process is killed; data carries id/text for the tap.
+          notification: { title: 'رسالة جديدة', body: msg.text },
           data: { id: msg.id, text: msg.text, time: String(msg.time) },
-          android: { priority: 'high' },
+          android: { priority: 'high', ttl: '3600s',
+            notification: { channel_id: 'messages' } },
         },
       }),
     });
