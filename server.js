@@ -232,7 +232,7 @@ const server = http.createServer(async (req, res) => {
   const imgMatch = p.match(/^\/api\/images\/([^/]+)$/);
   if (imgMatch && req.method === 'GET') {
     const msg = db.messages.find((x) => x.id === imgMatch[1] && x.image);
-    const ok = msg && (authorized(req) || url.searchParams.get('t') === msg.imageToken);
+    const ok = msg && (authorized(req) || url.searchParams.get('t') === msg.imageToken || (ACCESS_KEY && url.searchParams.get('key') === ACCESS_KEY));
     if (!ok) return sendJson(res, 404, { error: 'image not found' });
     const [, mime, b64] = msg.image.match(/^data:(image\/[a-z]+);base64,(.*)$/s);
     res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=86400' });
