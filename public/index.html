@@ -6,14 +6,14 @@
 <title>مركز التحكم — PushBridge</title>
 <style>
   * { box-sizing: border-box; margin: 0; }
-  body { background:#0d1117; color:#e6edf3; font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
+  body { background:linear-gradient(160deg,#0b1026,#12233f 45%,#0d2b2e); background-attachment:fixed; color:#e6edf3; font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
          max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
   h1 { font-size: 22px; margin-bottom: 4px; }
   .sub { color:#8b949e; font-size: 14px; margin-bottom: 20px; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#f85149; margin-inline-end:6px; }
   .dot.on { background:#3fb950; }
-  .card { background:#161b22; border:1px solid #30363d; border-radius:14px; padding:16px; margin-bottom:14px; }
-  textarea { width:100%; min-height:96px; resize:vertical; background:#0d1117; color:#e6edf3;
+  .card { background:rgba(255,255,255,.07); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:16px; margin-bottom:14px; }
+  textarea { width:100%; min-height:96px; resize:vertical; background:rgba(0,0,0,.25); color:#e6edf3;
              border:1px solid #30363d; border-radius:10px; padding:12px; font-size:16px; font-family:inherit; }
   textarea:focus { outline:none; border-color:#1f6feb; }
   button { background:#1f6feb; color:#fff; border:0; border-radius:10px; padding:12px 28px;
@@ -21,7 +21,7 @@
   button:disabled { opacity:.5; cursor:wait; }
   .msg { white-space:pre-wrap; word-break:break-word; font-size:16px; line-height:1.6; }
   .meta { color:#8b949e; font-size:12px; margin-top:8px; }
-  .reply { background:#0d1117; border-inline-start:3px solid #3fb950; border-radius:8px;
+  .reply { background:rgba(0,0,0,.25); border-inline-start:3px solid #3fb950; border-radius:8px;
            padding:10px 12px; margin-top:10px; white-space:pre-wrap; word-break:break-word; }
   .reply .meta { margin-top:4px; }
   h2 { font-size:16px; color:#8b949e; margin:26px 0 12px; }
@@ -34,7 +34,13 @@
 
   <div class="card">
     <textarea id="text" placeholder="اكتب رسالتك هنا… ستصل إلى هاتفك كإشعار فوري"></textarea>
-    <button id="send">إرسال إلى الهاتف</button>
+    <img id="preview" style="display:none;max-width:100%;border-radius:12px;margin-top:12px">
+    <div>
+      <label style="display:inline-block;margin-top:12px;padding:10px 18px;border:1px solid rgba(255,255,255,.25);border-radius:10px;cursor:pointer">📷 إرفاق صورة
+        <input id="file" type="file" accept="image/*" hidden>
+      </label>
+      <button id="send">إرسال إلى الهاتف</button>
+    </div>
   </div>
 
   <h2>سجل الرسائل</h2>
@@ -69,20 +75,42 @@ async function refresh() {
     $('history').innerHTML = data.messages.length ? data.messages.map(m => `
       <div class="card">
         <div class="msg">${esc(m.text)}</div>
+        ${m.hasImage ? `<img data-img="${m.id}" style="max-width:100%;border-radius:12px;margin-top:10px">` : ''}
         <div class="meta">${fmt(m.time)} · ${pushLabel[m.push] || m.push}</div>
         ${m.replies.map(r => `<div class="reply">${esc(r.text)}<div class="meta">رد الهاتف · ${fmt(r.time)}</div></div>`).join('')}
       </div>`).join('')
       : '<div class="empty">لا رسائل بعد</div>';
+    document.querySelectorAll('img[data-img]').forEach(async (el) => {
+      const r = await fetch('/api/images/' + el.dataset.img, { headers: headers() });
+      if (r.ok) el.src = URL.createObjectURL(await r.blob());
+    });
   } catch { $('status').textContent = 'تعذّر الاتصال بالخادم'; $('dot').className = 'dot'; }
 }
 
+let imageData = null;
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    imageData = c.toDataURL('image/jpeg', 0.82);
+    $('preview').src = imageData; $('preview').style.display = 'block';
+  };
+  img.src = URL.createObjectURL(f);
+};
 $('send').onclick = async () => {
   const text = $('text').value.trim();
-  if (!text) return;
+  if (!text && !imageData) return;
   $('send').disabled = true;
   try {
-    await api('/api/messages', { method: 'POST', body: JSON.stringify({ text }) });
-    $('text').value = '';
+    await api('/api/messages', { method: 'POST',
+      body: JSON.stringify({ text, ...(imageData ? { image: imageData } : {}) }) });
+    $('text').value = ''; imageData = null; $('file').value = '';
+    $('preview').style.display = 'none';
     await refresh();
   } finally { $('send').disabled = false; }
 };

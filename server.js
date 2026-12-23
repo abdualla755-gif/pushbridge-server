@@ -52,7 +52,7 @@ async function getAccessToken() {
   return cachedToken;
 }
 
-async function sendPush(token, msg) {
+async function sendPush(token, msg, baseUrl) {
   const accessToken = await getAccessToken();
   const res = await fetch(
     `https://fcm.googleapis.com/v1/projects/${SA.project_id}/messages:send`,
@@ -67,7 +67,9 @@ async function sendPush(token, msg) {
           notification: { title: 'رسالة جديدة', body: msg.text },
           data: { id: msg.id, text: msg.text, time: String(msg.time) },
           android: { priority: 'high', ttl: '3600s',
-            notification: { channel_id: 'messages' } },
+            notification: { channel_id: 'messages',
+              ...(msg.image && baseUrl
+                ? { image: `${baseUrl}/api/images/${msg.id}?t=${msg.imageToken}` } : {}) } },
         },
       }),
     });
@@ -150,7 +152,7 @@ function sendJson(res, code, obj) {
 function readBody(req) {
   return new Promise((resolve) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
+    req.on('data', (c) => { data += c; if (data.length > 4e6) req.destroy(); });
     req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { resolve({}); } });
   });
 }
@@ -175,6 +177,17 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true, firebase: !!SA, storage: storageMode, devices: db.devices.length });
 
   if (!p.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
+
+  const imgMatch = p.match(/^\/api\/images\/([^/]+)$/);
+  if (imgMatch && req.method === 'GET') {
+    const msg = db.messages.find((x) => x.id === imgMatch[1] && x.image);
+    const ok = msg && (authorized(req) || url.searchParams.get('t') === msg.imageToken);
+    if (!ok) return sendJson(res, 404, { error: 'image not found' });
+    const [, mime, b64] = msg.image.match(/^data:(image\/[a-z]+);base64,(.*)$/s);
+    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=86400' });
+    return res.end(Buffer.from(b64, 'base64'));
+  }
+
   if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized' });
 
   // Register / refresh a phone's FCM token
@@ -187,10 +200,15 @@ const server = http.createServer(async (req, res) => {
 
   // Send a message from the website -> push to phone(s)
   if (p === '/api/messages' && req.method === 'POST') {
-    const { text } = await readBody(req);
-    if (!text || !String(text).trim()) return sendJson(res, 400, { error: 'text required' });
-    const msg = { id: crypto.randomUUID(), text: String(text).trim(),
-      time: Date.now(), replies: [], push: 'pending' };
+    const { text, image } = await readBody(req);
+    const hasImage = typeof image === 'string' &&
+      /^data:image\/(jpeg|png|webp);base64,/.test(image) && image.length < 3000000;
+    if ((!text || !String(text).trim()) && !hasImage)
+      return sendJson(res, 400, { error: 'text or image required' });
+    const msg = { id: crypto.randomUUID(),
+      text: String(text || '').trim() || '📷 صورة',
+      time: Date.now(), replies: [], push: 'pending',
+      ...(hasImage ? { image, imageToken: crypto.randomUUID() } : {}) };
     db.messages.unshift(msg); save();
 
     if (!SA) msg.push = 'not_configured';
@@ -199,7 +217,7 @@ const server = http.createServer(async (req, res) => {
       let delivered = 0;
       for (const token of [...db.devices]) {
         try {
-          const r = await sendPush(token, msg);
+          const r = await sendPush(token, msg, `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}`);
           if (r.ok) delivered++;
           else if (JSON.stringify(r.json).includes('UNREGISTERED') || r.status === 404)
             db.devices = db.devices.filter((t) => t !== token);
@@ -214,8 +232,9 @@ const server = http.createServer(async (req, res) => {
 
   // History (website + app sync)
   if (p === '/api/messages' && req.method === 'GET')
-    return sendJson(res, 200, { devices: db.devices.length,
-      firebase: !!SA, messages: db.messages });
+    return sendJson(res, 200, { devices: db.devices.length, firebase: !!SA,
+      messages: db.messages.map(({ image, imageToken, ...m }) =>
+        ({ ...m, hasImage: !!image })) });
 
   // Reply from the app
   const m = p.match(/^\/api\/messages\/([^/]+)\/replies$/);
