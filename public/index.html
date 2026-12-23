@@ -26,6 +26,11 @@
   .reply .meta { margin-top:4px; }
   h2 { font-size:16px; color:#8b949e; margin:26px 0 12px; }
   .empty { color:#8b949e; text-align:center; padding:24px; }
+
+  input[type=number] { width:100%; background:rgba(0,0,0,.25); color:#e6edf3; border:1px solid rgba(255,255,255,.2);
+    border-radius:8px; padding:8px; margin-top:4px; font-family:inherit; }
+  table.rates { width:100%; border-collapse:collapse; text-align:center; }
+  table.rates td, table.rates th { padding:8px 4px; border-bottom:1px solid rgba(255,255,255,.12); }
 </style>
 </head>
 <body>
@@ -43,6 +48,23 @@
     </div>
   </div>
 
+
+  <h2>💱 أسعار الصرف والمعادن</h2>
+  <div class="card" id="ratesCard">جارٍ تحميل الأسعار…</div>
+  <div class="card">
+    <div style="margin-bottom:10px;font-weight:bold">تحديث أسعار اليمن وإرسال إشعار تلقائي للتطبيق</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label>صنعاء دولار شراء<input id="sUsdBuy" type="number" step="any"></label>
+      <label>صنعاء دولار بيع<input id="sUsdSell" type="number" step="any"></label>
+      <label>صنعاء سعودي شراء<input id="sSarBuy" type="number" step="any"></label>
+      <label>صنعاء سعودي بيع<input id="sSarSell" type="number" step="any"></label>
+      <label>عدن دولار شراء<input id="aUsdBuy" type="number" step="any"></label>
+      <label>عدن دولار بيع<input id="aUsdSell" type="number" step="any"></label>
+      <label>عدن سعودي شراء<input id="aSarBuy" type="number" step="any"></label>
+      <label>عدن سعودي بيع<input id="aSarSell" type="number" step="any"></label>
+    </div>
+    <button id="updateRates">تحديث الأسعار وإرسال إشعار</button>
+  </div>
   <h2>سجل الرسائل</h2>
   <div id="history"><div class="empty">لا رسائل بعد</div></div>
 
@@ -126,6 +148,44 @@ $('text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey
 
 refresh();
 setInterval(refresh, 4000);
+
+async function loadRates() {
+  try {
+    const { rates: r } = await api('/api/rates');
+    const m = r.metals;
+    $('ratesCard').innerHTML = `
+      <table class="rates">
+        <tr><th></th><th>صنعاء شراء</th><th>صنعاء بيع</th><th>عدن شراء</th><th>عدن بيع</th></tr>
+        <tr><td>💵 دولار</td><td>${r.sanaa.usdBuy}</td><td>${r.sanaa.usdSell}</td><td>${r.aden.usdBuy}</td><td>${r.aden.usdSell}</td></tr>
+        <tr><td>🇸🇦 سعودي</td><td>${r.sanaa.sarBuy}</td><td>${r.sanaa.sarSell}</td><td>${r.aden.sarBuy}</td><td>${r.aden.sarSell}</td></tr>
+      </table>
+      <div style="margin-top:12px;line-height:1.9">
+        🥇 الذهب: <b>$${m.goldOz ? Math.round(m.goldOz).toLocaleString() : '—'}</b>/أونصة ·
+        الفضة: <b>$${m.silverOz ? m.silverOz.toFixed(2) : '—'}</b> ·
+        النحاس: <b>$${m.copperLb ? m.copperLb.toFixed(2) : '—'}</b>/رطل
+      </div>
+      <div class="meta">آخر تحديث: ${fmt(r.updatedAt)} · ${esc(r.source)}</div>`;
+    $('sUsdBuy').value = r.sanaa.usdBuy; $('sUsdSell').value = r.sanaa.usdSell;
+    $('sSarBuy').value = r.sanaa.sarBuy; $('sSarSell').value = r.sanaa.sarSell;
+    $('aUsdBuy').value = r.aden.usdBuy; $('aUsdSell').value = r.aden.usdSell;
+    $('aSarBuy').value = r.aden.sarBuy; $('aSarSell').value = r.aden.sarSell;
+  } catch { $('ratesCard').textContent = 'تعذّر تحميل الأسعار'; }
+}
+$('updateRates').onclick = async () => {
+  const num = (id) => parseFloat($(id).value);
+  $('updateRates').disabled = true;
+  try {
+    const res = await api('/api/rates', { method: 'POST', body: JSON.stringify({
+      sanaa: { usdBuy: num('sUsdBuy'), usdSell: num('sUsdSell'), sarBuy: num('sSarBuy'), sarSell: num('sSarSell') },
+      aden: { usdBuy: num('aUsdBuy'), usdSell: num('aUsdSell'), sarBuy: num('aSarBuy'), sarSell: num('aSarSell') },
+    })});
+    alert(res && res.ok ? 'تم تحديث الأسعار وإرسال الإشعار إلى التطبيق ✓' : 'فشل التحديث');
+    await loadRates(); await refresh();
+  } finally { $('updateRates').disabled = false; }
+};
+loadRates();
+setInterval(loadRates, 60000);
+
 </script>
 </body>
 </html>

@@ -142,6 +142,57 @@ function save() {
   return saveQueue;
 }
 
+
+// ---------- Exchange rates (Yemen) + metals ----------
+const DEFAULT_RATES = {
+  updatedAt: Date.now(), source: 'أسعار استرشادية — تُحدَّث من لوحة التحكم',
+  sanaa: { usdBuy: 530, usdSell: 533, sarBuy: 139.5, sarSell: 140.2 },
+  aden:  { usdBuy: 1568, usdSell: 1579, sarBuy: 410, sarSell: 413 },
+  metals: { goldOz: null, silverOz: null, copperLb: null, updatedAt: null },
+};
+function getRates() { return db.rates || (db.rates = structuredClone(DEFAULT_RATES)); }
+
+async function refreshMetals() {
+  const r = getRates();
+  if (r.metals.updatedAt && Date.now() - r.metals.updatedAt < 10 * 60 * 1000) return r;
+  const fetchPrice = async (sym) => {
+    try {
+      const res = await fetch(`https://api.gold-api.com/price/${sym}`);
+      const j = await res.json();
+      return typeof j.price === 'number' ? j.price : null;
+    } catch { return null; }
+  };
+  const [gold, silver, copper] = await Promise.all(
+    [fetchPrice('XAU'), fetchPrice('XAG'), fetchPrice('HG')]);
+  if (gold) r.metals.goldOz = gold;
+  if (silver) r.metals.silverOz = silver;
+  if (copper) r.metals.copperLb = copper;
+  if (gold || silver || copper) { r.metals.updatedAt = Date.now(); save(); }
+  return r;
+}
+
+async function pushToDevices(text, baseUrl) {
+  const msg = { id: crypto.randomUUID(), text, time: Date.now(), replies: [], push: 'pending' };
+  db.messages.unshift(msg); save();
+  if (!SA || !db.devices.length) { msg.push = SA ? 'no_device' : 'not_configured'; save(); return msg; }
+  let delivered = 0;
+  for (const token of [...db.devices]) {
+    try { const r = await sendPush(token, msg, baseUrl); if (r.ok) delivered++; }
+    catch (e) { console.error('push error', e.message); }
+  }
+  msg.push = delivered ? 'sent' : 'failed'; save();
+  return msg;
+}
+
+function ratesText(r) {
+  const m = r.metals;
+  return `💱 أسعار الصرف\nصنعاء: دولار ${r.sanaa.usdBuy}/${r.sanaa.usdSell} · سعودي ${r.sanaa.sarBuy}/${r.sanaa.sarSell}` +
+    `\nعدن: دولار ${r.aden.usdBuy}/${r.aden.usdSell} · سعودي ${r.aden.sarBuy}/${r.aden.sarSell}` +
+    (m.goldOz ? `\n🥇 الذهب $${Math.round(m.goldOz)}/أونصة` : '') +
+    (m.silverOz ? ` · الفضة $${m.silverOz.toFixed(2)}` : '') +
+    (m.copperLb ? ` · النحاس $${m.copperLb.toFixed(2)}/رطل` : '');
+}
+
 // ---------- HTTP helpers ----------
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -189,6 +240,24 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized' });
+
+  if (p === '/api/rates' && req.method === 'GET') {
+    const r = await refreshMetals();
+    return sendJson(res, 200, { ok: true, rates: r });
+  }
+  if (p === '/api/rates' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = getRates();
+    for (const city of ['sanaa', 'aden'])
+      for (const k of ['usdBuy', 'usdSell', 'sarBuy', 'sarSell'])
+        if (typeof body[city]?.[k] === 'number') r[city][k] = body[city][k];
+    r.updatedAt = Date.now();
+    await refreshMetals();
+    save();
+    const baseUrl = `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}`;
+    const msg = await pushToDevices(ratesText(r), baseUrl);
+    return sendJson(res, 200, { ok: true, rates: r, push: msg.push });
+  }
 
   // Register / refresh a phone's FCM token
   if (p === '/api/devices' && req.method === 'POST') {
