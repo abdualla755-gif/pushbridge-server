@@ -92,6 +92,13 @@ $('file').onchange = () => {
   const f = $('file').files[0];
   if (!f) return;
   const img = new Image();
+  img.onerror = () => { // صيغة لا يفكّها المتصفح: أرسل الملف كما هو إن كان صغيرًا
+    if (f.size > 2000000) { alert('الصورة كبيرة أو بصيغة غير مدعومة، جرّب صورة أخرى'); return; }
+    const r = new FileReader();
+    r.onload = () => { imageData = r.result;
+      $('preview').src = imageData; $('preview').style.display = 'block'; };
+    r.readAsDataURL(f);
+  };
   img.onload = () => {
     const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
@@ -104,11 +111,12 @@ $('file').onchange = () => {
 };
 $('send').onclick = async () => {
   const text = $('text').value.trim();
-  if (!text && !imageData) return;
+  if (!text && !imageData) { alert('اكتب رسالة أو أرفق صورة أولًا — إن اخترت صورة ولم تظهر معاينتها فصيغتها غير مدعومة'); return; }
   $('send').disabled = true;
   try {
-    await api('/api/messages', { method: 'POST',
+    const res = await api('/api/messages', { method: 'POST',
       body: JSON.stringify({ text, ...(imageData ? { image: imageData } : {}) }) });
+    if (!res || !res.ok) { alert('فشل الإرسال: ' + ((res && res.error) || 'تحقق من الاتصال ومفتاح الوصول')); return; }
     $('text').value = ''; imageData = null; $('file').value = '';
     $('preview').style.display = 'none';
     await refresh();
